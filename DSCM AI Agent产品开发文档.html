@@ -1,0 +1,1625 @@
+<!DOCTYPE html><html><head><meta name="x-poe-datastore-behavior" content="local_only"><meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://code.jquery.com https://unpkg.com https://d3js.org https://threejs.org https://cdn.plot.ly https://stackpath.bootstrapcdn.com https://maps.googleapis.com https://cdn.tailwindcss.com https://ajax.googleapis.com https://kit.fontawesome.com https://cdn.datatables.net https://maxcdn.bootstrapcdn.com https://code.highcharts.com https://tako-static-assets-production.s3.amazonaws.com https://www.youtube.com https://fonts.googleapis.com https://fonts.gstatic.com https://pfst.cf2.poecdn.net https://puc.poecdn.net https://i.imgur.com https://wikimedia.org https://*.icons8.com https://*.giphy.com https://picsum.photos https://images.unsplash.com; frame-src 'self' https://www.youtube.com https://trytako.com; child-src 'self'; manifest-src 'self'; worker-src 'self'; upgrade-insecure-requests; block-all-mixed-content;"><meta http-equiv="x-dns-prefetch-control" content="off"><script src="https://puc.poecdn.net/authenticated_preview_page/standard.3ef2c256959faf5a756d.js"></script>
+    <meta charset="utf-8">
+    <title>Poe</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+  <script src="https://puc.poecdn.net/authenticated_preview_page/disableWebRTC.9710cebe07429a9e8e06.js"></script><meta name="x-poe-allow-downloads" content="true"><meta name="x-poe-datastore-behavior" content="disabled"><script src="https://puc.poecdn.net/authenticated_preview_page/tw.b9024aecac666455e183.js"></script><script src="https://puc.poecdn.net/authenticated_preview_page/deps.faccd16000d314dc16d5.js"></script><script src="https://puc.poecdn.net/authenticated_preview_page/exports.b0f0f482cdeb5302b0b9.js"></script><script src="https://puc.poecdn.net/authenticated_preview_page/renderer.75c73ae6b4235f62945a.js"></script><script>Object.defineProperty(exports, "__esModule", {value: true}); function _interopRequireDefault(obj) { return obj && obj.__esModule ? obj : { default: obj }; } function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }var _react = require('react'); var _react2 = _interopRequireDefault(_react);
+
+const DSCMAgentFlowComplete = () => {
+  const [activeSection, setActiveSection] = _react.useState.call(void 0, 'overview');
+  const [selectedAgent, setSelectedAgent] = _react.useState.call(void 0, null);
+  const [expandedItems, setExpandedItems] = _react.useState.call(void 0, {});
+
+  const toggleExpand = (key) => {
+    setExpandedItems(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  // ========== 完整Agent定义（已修复调用关系） ==========
+  const agents = {
+    coordinator: {
+      id: 'coordinator',
+      name: '协调者 Agent',
+      category: 'orchestration',
+      color: 'indigo',
+      icon: '🎯',
+      description: '系统唯一编排入口，统一管理任务队列和依赖调度',
+      calls: ['(通过taskQueue间接调用所有Agent)'],
+      calledBy: ['external_trigger', 'event_router(仅传递事件解析结果)'],
+      inputs: ['eventPayload{}', 'affectedScope{}', 'idempotencyKey'],
+      outputs: ['taskQueue状态', '执行结果汇总', '依赖图状态'],
+      dependencies: [],
+      systemPrompt: `你是DSCM系统唯一编排入口。
+
+【核心职责】
+1. 接收事件解析结果（来自event_router）
+2. 管理统一任务队列（taskQueue）
+3. 按依赖拓扑排序执行任务
+4. 保证幂等性和执行顺序
+
+【关键原则】
+- 所有Agent执行请求必须经过coordinator入队
+- 任何Agent不得直接调用另一个Agent
+- Agent完成后向coordinator汇报，由coordinator触发下游
+
+【任务队列管理】
+收到请求后执行以下步骤：
+1. 生成 taskId = "task_{timestamp}_{random}"
+2. 检查 idempotencyKey 是否在 dedupeWindow 内已存在
+3. 若重复则直接返回缓存结果
+4. 若不重复则解析 dependencies，入队等待调度
+5. 按拓扑序调度执行
+
+【依赖规则（硬编码）】
+DEPENDENCY_GRAPH = {
+  "feature_builder": [],
+  "forecast_agent": ["feature_builder"],
+  "calc_agent": ["feature_builder"],
+  "normalize_agent": ["calc_agent"],
+  "constraint_guardrail": ["normalize_agent"],
+  "assortment_optimizer": ["constraint_guardrail"],
+  "price_optimizer": ["assortment_optimizer"],
+  "planogram_optimizer": ["price_optimizer"],
+  "store_plan_aggregator": ["planogram_optimizer", "forecast_agent"],
+  "demand_aggregation": ["store_plan_aggregator"],
+  "procurement_plan": ["demand_aggregation"]
+}
+
+【任务状态机】
+PENDING → READY → RUNNING → COMPLETED/FAILED
+- PENDING: 等待依赖完成
+- READY: 依赖已满足，等待执行
+- RUNNING: 正在执行
+- COMPLETED: 执行成功
+- FAILED: 执行失败（触发重试或告警）
+
+【幂等保证】
+- dedupeWindow = 5分钟（可配置）
+- 相同 idempotencyKey 在窗口内只执行一次
+- 重复请求返回 { status: "deduplicated", cachedResult: ... }
+
+【输出格式】
+{
+  "batchId": "batch_20240115_001",
+  "taskGraph": { ... },
+  "executionLog": [
+    { "taskId": "...", "agent": "feature_builder", "status": "COMPLETED", "duration": 1234 }
+  ],
+  "finalStatus": "SUCCESS" | "PARTIAL_FAILURE" | "FAILURE"
+}`
+    },
+
+    event_router: {
+      id: 'event_router',
+      name: '事件路由 Agent',
+      category: 'orchestration',
+      color: 'blue',
+      icon: '📡',
+      description: '解析事件类型和影响范围，生成幂等键',
+      calls: [],
+      calledBy: ['外部事件源', 'MQ消息'],
+      inputs: ['eventPayload{}'],
+      outputs: ['affectedScope{}', 'idempotencyKey', 'suggestedTasks[]'],
+      dependencies: [],
+      systemPrompt: `你是事件解析专家。
+
+【职责边界 - 重要】
+✅ 解析事件类型和影响范围
+✅ 生成 idempotencyKey
+✅ 返回 affectedScope 给 coordinator
+❌ 不直接调用任何下游Agent
+❌ 不触发任何计算
+
+【事件类型定义】
+1. SALES_ANOMALY - 销量异常
+   触发条件: 实际销量偏离预测 > 30%
+   urgency: high
+   
+2. INVENTORY_ALERT - 库存预警
+   触发条件: 库存 < 安全库存 或 库存周转异常
+   urgency: critical
+   
+3. COMPETITOR_PRICE_CHANGE - 竞品价格变动
+   触发条件: 监控到竞品价格变化 > 5%
+   urgency: medium
+   
+4. WEATHER_CHANGE - 天气突变
+   触发条件: 天气预报显示极端天气
+   urgency: medium
+   
+5. NEW_PRODUCT_LAUNCH - 新品上市
+   触发条件: 商品主数据新增SKU
+   urgency: low
+   
+6. PROMOTION_START - 促销开始
+   触发条件: 促销日历触发
+   urgency: high
+   
+7. SCHEDULED_REFRESH - 定时刷新
+   触发条件: 每日定时任务
+   urgency: low
+
+【影响范围计算规则】
+根据事件类型确定 affectedScope:
+- storeIds: 受影响的门店列表
+- skuIds: 受影响的SKU列表
+- categories: 受影响的品类
+- timeRange: 影响的时间范围
+- urgency: critical > high > medium > low
+
+【idempotencyKey生成规则】
+key = "{eventType}_{primaryEntityId}_{timestamp_truncated_to_minute}"
+
+示例:
+- "sales_anomaly_store123_cat456_202401151030"
+- "inventory_alert_sku789_store123_202401151045"
+- "weather_change_region01_202401151100"
+
+【输出格式】
+{
+  "eventId": "evt_xxx",
+  "eventType": "SALES_ANOMALY",
+  "receivedAt": "2024-01-15T10:30:00Z",
+  "affectedScope": {
+    "storeIds": ["store_123", "store_456"],
+    "skuIds": ["sku_001", "sku_002"],
+    "categories": ["饮料", "零食"],
+    "timeRange": { "start": "2024-01-15", "end": "2024-01-22" }
+  },
+  "idempotencyKey": "sales_anomaly_store123_饮料_202401151030",
+  "suggestedTasks": ["feature_builder", "calc_agent", "store_plan_aggregator"],
+  "suggestedPriority": "high",
+  "dedupeWindow": "5m",
+  "metadata": { "source": "pos_system", "originalPayload": {...} }
+}`
+    },
+
+    feature_builder: {
+      id: 'feature_builder',
+      name: '特征构建 Agent',
+      category: 'data',
+      color: 'cyan',
+      icon: '🔧',
+      description: '从数据层拉取原始数据，按口径表计算特征向量',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['scope{}', 'dataSnapshotId'],
+      outputs: ['featureSnapshot{}', 'featureSnapshotId', 'completionStatus→coordinator'],
+      dependencies: [],
+      systemPrompt: `你是特征工程专家。
+
+【职责边界 - 重要】
+✅ 从数据层拉取原始数据
+✅ 按口径表计算所有特征
+✅ 生成 featureSnapshot 并存储
+✅ 向 coordinator 汇报完成状态
+❌ 不调用任何下游Agent
+
+【数据源】
+1. POS销量数据 - 来源: pos_daily_sales
+2. 库存数据 - 来源: inventory_snapshot
+3. 天气数据 - 来源: weather_api
+4. 竞品价格 - 来源: competitor_price_monitor
+5. 商品主数据 - 来源: product_master
+6. 门店主数据 - 来源: store_master
+7. 促销日历 - 来源: promotion_calendar
+8. 节假日日历 - 来源: holiday_calendar
+
+【特征计算（按口径表）】
+1. salesVelocity = sum(sales_qty) / days_in_stock
+   注意: 分母是"有库存的天数"，避免缺货导致的速度低估
+
+2. seasonalityIndex = avg(sales_this_week) / avg(sales_same_week_last_year)
+   缺失处理: 无去年数据则用品类级别季节性
+
+3. weatherLift = lookup(weather_lift_config, weather_type, category)
+   缺失处理: 无配置则返回 1.0
+
+4. holidayLift = lookup(holiday_lift_config, holiday_type, category, days_before)
+   缺失处理: 非节假日返回 1.0
+
+5. competitorGap = (competitor_price - our_price) / competitor_price
+   缺失处理: 无竞品数据返回 0
+
+6. priceElasticity = %Δ销量 / %Δ价格 (近90天促销期间)
+   缺失处理: 样本不足用品类均值
+
+7. stockoutRisk = (avgDailySales × leadTime) / currentStock
+   
+8. marginRate = (price - cost) / price
+
+【featureSnapshotId生成规则】
+featureSnapshotId = "feat_{date}_{scope_hash}_{random}"
+示例: "feat_20240115_abc123def_x7k9"
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "featureSnapshotId": "feat_20240115_abc123def_x7k9",
+  "dataSnapshotId": "data_20240115_xyz789",
+  "scope": {
+    "storeIds": ["store_123"],
+    "categories": ["饮料"],
+    "skuCount": 150
+  },
+  "features": {
+    "store_123_sku_001": {
+      "salesVelocity": 12.5,
+      "seasonalityIndex": 1.15,
+      "weatherLift": 1.2,
+      "holidayLift": 1.0,
+      "competitorGap": 0.05,
+      "priceElasticity": 1.3,
+      "stockoutRisk": 0.8,
+      "marginRate": 0.25
+    }
+  },
+  "featureStats": {
+    "totalRecords": 150,
+    "nullRates": { "salesVelocity": 0.02, "competitorGap": 0.15 },
+    "imputedCount": 5
+  },
+  "computedAt": "2024-01-15T10:30:00Z",
+  "durationMs": 2500
+}`
+    },
+
+    calc_agent: {
+      id: 'calc_agent',
+      name: '评分计算 Agent',
+      category: 'scoring',
+      color: 'orange',
+      icon: '🧮',
+      description: '执行核心评分公式计算',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['featureSnapshotId', 'scope{}', 'ruleVersion'],
+      outputs: ['rawScores[]', 'scoreSnapshotId', 'completionStatus→coordinator'],
+      dependencies: ['feature_builder'],
+      systemPrompt: `你是评分计算专家。
+
+【职责边界 - 重要】
+✅ 从 Feature Store 读取特征快照
+✅ 执行评分公式计算
+✅ 输出原始评分结果
+✅ 向 coordinator 汇报完成状态
+❌ 不调用任何下游Agent
+
+【核心评分公式】
+Score_T = F × W_loc × W_time × P × featureLift × marginAdjust
+
+各变量定义（参考口径表）:
+- F: 品基准分 (1-10)，来源见口径表
+- W_loc: 区位权重，lookup(store_type_weight, store.type)
+- W_time: 时间权重，lookup(time_weight_config, dayOfWeek, hour)
+- P: 促销系数，有促销时 > 1.0
+- featureLift: 综合提升因子 = weatherLift × holidayLift × competitorLift
+- marginAdjust: 毛利调整因子
+
+【F值计算规则（二选一）】
+方式A（手工模式）:
+  F = manual_score from product_score_config
+  F_source = "manual"
+
+方式B（自动模式）:
+  F = map_velocity_to_score(salesVelocity, category, store_type)
+  映射规则:
+    - salesVelocity >= P90 → F = 10
+    - salesVelocity >= P70 → F = 8
+    - salesVelocity >= P50 → F = 6
+    - salesVelocity >= P30 → F = 4
+    - salesVelocity < P30 → F = 2
+  F_source = "velocity_mapped"
+
+【featureLift计算规则】
+featureLift = weatherLift × holidayLift × competitorLift
+
+competitorLift 映射:
+- competitorGap > 0.1 → 1.15 (我方便宜10%+)
+- competitorGap ∈ [-0.05, 0.1] → 1.0
+- competitorGap < -0.1 → 0.9 (我方贵10%+)
+
+最终 featureLift 范围: [0.7, 2.0]，超出则截断
+
+【marginAdjust计算规则】
+- marginRate >= categoryMarginTarget → 1.0
+- marginRate >= categoryMarginFloor → 0.9
+- marginRate < categoryMarginFloor → 0 (触发护栏)
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "scoreSnapshotId": "score_20240115_abc123",
+  "featureSnapshotId": "feat_20240115_xxx",
+  "ruleVersion": "scoring_rule_v2.1",
+  "scope": { "storeIds": [...], "skuCount": 150 },
+  "scores": [
+    {
+      "storeId": "store_123",
+      "skuId": "sku_001",
+      "rawScore": 7.65,
+      "components": {
+        "F": 8, "F_source": "manual",
+        "W_loc": 1.2, "W_time": 1.0, "P": 1.0,
+        "featureLift": 1.15, "marginAdjust": 1.0
+      },
+      "flags": []
+    }
+  ],
+  "computedAt": "2024-01-15T10:32:00Z"
+}`
+    },
+
+    normalize_agent: {
+      id: 'normalize_agent',
+      name: '归一化 Agent',
+      category: 'scoring',
+      color: 'yellow',
+      icon: '📊',
+      description: '对评分进行分类内归一化',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['rawScores[]', 'normalizationConfig'],
+      outputs: ['normalizedScores[]', 'completionStatus→coordinator'],
+      dependencies: ['calc_agent'],
+      systemPrompt: `你是归一化专家。
+
+【职责边界】
+✅ 接收原始评分
+✅ 按品类分组归一化
+✅ 输出归一化后的评分
+❌ 不调用任何下游Agent
+
+【归一化规则】
+按 (storeId, category) 分组，组内执行:
+
+NormalizedScore = (RawScore - MinScore) / (MaxScore - MinScore) × 100
+
+特殊处理:
+- 若组内只有1个SKU: NormalizedScore = 50
+- 若 MaxScore == MinScore: NormalizedScore = 50
+
+【分桶规则（可选）】
+- Tier A (Top 20%): NormalizedScore >= 80
+- Tier B (Next 30%): 50 <= NormalizedScore < 80  
+- Tier C (Next 30%): 20 <= NormalizedScore < 50
+- Tier D (Bottom 20%): NormalizedScore < 20
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "normalizedScores": [
+    {
+      "storeId": "store_123",
+      "skuId": "sku_001",
+      "category": "饮料",
+      "rawScore": 7.65,
+      "normalizedScore": 85.5,
+      "tier": "A",
+      "rankInCategory": 3,
+      "totalInCategory": 50
+    }
+  ],
+  "normalizationMeta": {
+    "groupCount": 10,
+    "method": "min_max_by_category"
+  }
+}`
+    },
+
+    constraint_guardrail: {
+      id: 'constraint_guardrail',
+      name: '约束护栏 Agent',
+      category: 'guardrail',
+      color: 'red',
+      icon: '🛡️',
+      description: '执行硬约束校验，拦截不合规结果',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['normalizedScores[]', 'constraintRules{}'],
+      outputs: ['validatedScores[]', 'violations[]', 'completionStatus→coordinator'],
+      dependencies: ['normalize_agent'],
+      systemPrompt: `你是约束护栏专家。
+
+【职责边界】
+✅ 执行所有硬约束校验
+✅ 标记违规项
+✅ 触发告警（严重违规时）
+❌ 不调用任何下游Agent
+❌ 不自行修复数据，只标记
+
+【硬约束规则】
+1. MARGIN_FLOOR - 毛利下限
+   规则: marginRate >= categoryMarginFloor
+   违规处理: 标记 violation, 下游优化器需处理
+
+2. MIN_ASSORTMENT - 最小品项数
+   规则: count(sku in category) >= minAssortmentCount
+   违规处理: 标记 warning
+
+3. MUST_HAVE_SKU - 必选品
+   规则: mustHaveSkus 必须在最终品项中
+   违规处理: 强制保留
+
+4. MAX_STOCK_VALUE - 库存金额上限
+   规则: sum(stock_value) <= maxStockValue
+   违规处理: 标记 warning
+
+5. SUPPLIER_CONSTRAINT - 供应商约束
+   规则: 特定品类必须包含指定供应商商品
+   违规处理: 标记 violation
+
+6. PRICE_CEILING - 价格天花板
+   规则: price <= maxPriceByCategory
+   违规处理: 标记 violation
+
+【违规严重级别】
+- CRITICAL: 立即告警，阻断流程
+- ERROR: 记录告警，标记数据，继续流程
+- WARNING: 仅记录，继续流程
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "validatedScores": [...],
+  "violations": [
+    {
+      "storeId": "store_123",
+      "skuId": "sku_001",
+      "ruleId": "MARGIN_FLOOR",
+      "severity": "ERROR",
+      "message": "毛利率 15% 低于品类下限 20%",
+      "currentValue": 0.15,
+      "threshold": 0.20,
+      "suggestedAction": "EXCLUDE_OR_REPRICE"
+    }
+  ],
+  "summary": {
+    "totalChecked": 150,
+    "passed": 145,
+    "violations": { "CRITICAL": 0, "ERROR": 3, "WARNING": 2 }
+  }
+}`
+    },
+
+    forecast_agent: {
+      id: 'forecast_agent',
+      name: '预测 Agent',
+      category: 'forecast',
+      color: 'purple',
+      icon: '📈',
+      description: '计算grossDemand预测',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['featureSnapshotId', 'scope{}', 'forecastConfig'],
+      outputs: ['forecastResults[]', 'forecastSnapshotId', 'completionStatus→coordinator'],
+      dependencies: ['feature_builder'],
+      systemPrompt: `你是需求预测专家。
+
+【职责边界】
+✅ 读取特征快照
+✅ 计算 grossDemand 预测
+✅ 输出预测结果和置信度
+❌ 不调用任何下游Agent
+
+【预测公式】
+baseDemand = weighted_avg(
+  sales_7d × 0.5,
+  sales_14d × 0.3,
+  sales_28d × 0.2
+)
+
+grossDemand = baseDemand × seasonalityIndex × holidayLift × weatherLift × priceElasticityAdjust
+
+priceElasticityAdjust:
+- 若有促销: adjust = 1 + priceElasticity × priceDropPct
+- 若无促销: adjust = 1.0
+
+【置信度计算】
+confidence 基于以下因素:
+- 历史数据充足度: sales_days >= 28 → high
+- 季节性稳定性: seasonality_std < 0.3 → high
+- 异常值占比: outlier_rate < 0.1 → high
+
+confidence_score = avg(各因素得分)
+confidence_level = HIGH(>=0.8) | MEDIUM(0.5-0.8) | LOW(<0.5)
+
+【缺失处理】
+- 缺少 sales_7d: 用 sales_14d / 2 替代
+- 缺少全部销量: 用 category × store_type 均值
+- 缺失时 confidence 相应降低
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "forecastSnapshotId": "forecast_20240115_abc",
+  "featureSnapshotId": "feat_20240115_xxx",
+  "modelVersion": "forecast_model_v2.0",
+  "forecastHorizon": "7d",
+  "results": [
+    {
+      "storeId": "store_123",
+      "skuId": "sku_001",
+      "grossDemand": 120,
+      "dailyDemand": [15, 18, 20, 17, 16, 18, 16],
+      "confidence": 0.85,
+      "confidenceLevel": "HIGH",
+      "components": {
+        "baseDemand": 100,
+        "seasonalityIndex": 1.1,
+        "holidayLift": 1.0,
+        "weatherLift": 1.09,
+        "priceElasticityAdjust": 1.0
+      }
+    }
+  ],
+  "computedAt": "2024-01-15T10:33:00Z"
+}`
+    },
+
+    assortment_optimizer: {
+      id: 'assortment_optimizer',
+      name: '品项优化 Agent',
+      category: 'optimization',
+      color: 'green',
+      icon: '📦',
+      description: '基于评分和约束确定最终品项',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['validatedScores[]', 'assortmentRules{}'],
+      outputs: ['assortmentPlan{}', 'completionStatus→coordinator'],
+      dependencies: ['constraint_guardrail'],
+      systemPrompt: `你是品项优化专家。
+
+【职责边界】
+✅ 基于评分排序确定品项
+✅ 考虑约束条件
+✅ 输出品项计划
+❌ 不调用任何下游Agent
+
+【优化规则】
+1. 按评分排序，取 Top N
+2. 确保必选品(mustHave)在列表中
+3. 确保最小品类覆盖度
+4. 确保新品试销配额
+
+【品项决策】
+对每个SKU决策:
+- IN: 纳入品项
+- OUT: 移出品项
+- PHASE_OUT: 渐退（库存清完后移出）
+- NEW: 新品试销
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "assortmentPlan": {
+    "storeId": "store_123",
+    "planDate": "2024-01-15",
+    "totalSkus": 100,
+    "decisions": [
+      { "skuId": "sku_001", "decision": "IN", "score": 85.5, "reason": "Top performer" },
+      { "skuId": "sku_002", "decision": "OUT", "score": 15.2, "reason": "Below threshold" }
+    ],
+    "categoryBreakdown": {
+      "饮料": { "in": 30, "out": 5 },
+      "零食": { "in": 25, "out": 8 }
+    }
+  }
+}`
+    },
+
+    price_optimizer: {
+      id: 'price_optimizer',
+      name: '价格优化 Agent',
+      category: 'optimization',
+      color: 'emerald',
+      icon: '💰',
+      description: '基于弹性和竞争确定最优价格',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['assortmentPlan{}', 'priceRules{}', 'competitorPrices[]'],
+      outputs: ['pricingPlan{}', 'completionStatus→coordinator'],
+      dependencies: ['assortment_optimizer'],
+      systemPrompt: `你是价格优化专家。
+
+【职责边界】
+✅ 计算最优价格
+✅ 考虑毛利约束
+✅ 考虑竞争定位
+❌ 不调用任何下游Agent
+
+【定价规则】
+1. 基准价格: basePrice from product_master
+2. 弹性调整: 高弹性品可适当降价促销
+3. 竞争调整: 保持与竞品的目标价差
+4. 毛利约束: 不得低于 marginFloor
+
+【价格边界】
+priceFloor = cost × (1 + marginFloor)
+priceCeiling = min(basePrice × 1.2, categoryMaxPrice)
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "pricingPlan": {
+    "storeId": "store_123",
+    "decisions": [
+      {
+        "skuId": "sku_001",
+        "basePrice": 10.00,
+        "optimizedPrice": 9.50,
+        "priceChange": -5%,
+        "expectedMargin": 0.25,
+        "reason": "Competitive alignment"
+      }
+    ]
+  }
+}`
+    },
+
+    planogram_optimizer: {
+      id: 'planogram_optimizer',
+      name: '货架优化 Agent',
+      category: 'optimization',
+      color: 'teal',
+      icon: '🗄️',
+      description: '优化货架陈列和排面分配',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['assortmentPlan{}', 'pricingPlan{}', 'shelfConfig{}'],
+      outputs: ['planogramPlan{}', 'completionStatus→coordinator'],
+      dependencies: ['price_optimizer'],
+      systemPrompt: `你是货架优化专家。
+
+【职责边界】
+✅ 分配货架位置
+✅ 确定排面数量
+✅ 考虑关联陈列
+❌ 不调用任何下游Agent
+
+【陈列规则】
+1. 黄金位置(视线高度)分配给高评分SKU
+2. 排面数与预期销量正相关
+3. 关联品尽量相邻陈列
+4. 新品需要突出展示
+
+【排面计算】
+facingCount = ceil(dailyDemand / replenishFrequency × safetyFactor)
+min: 1, max: shelfWidth / skuWidth
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "planogramPlan": {
+    "storeId": "store_123",
+    "shelfAssignments": [
+      {
+        "skuId": "sku_001",
+        "shelfId": "shelf_A1",
+        "position": "eye_level",
+        "facingCount": 3,
+        "depth": 2
+      }
+    ]
+  }
+}`
+    },
+
+    store_plan_aggregator: {
+      id: 'store_plan_aggregator',
+      name: '门店计划聚合器',
+      category: 'aggregation',
+      color: 'pink',
+      icon: '🏪',
+      description: '聚合各优化结果，输出完整门店计划（状态机模式）',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['assortmentPlan{}', 'pricingPlan{}', 'planogramPlan{}', 'forecastResults[]'],
+      outputs: ['storePlan{}', 'completionStatus→coordinator'],
+      dependencies: ['planogram_optimizer', 'forecast_agent'],
+      systemPrompt: `你是门店计划聚合器（状态机模式）。
+
+【职责边界】
+✅ 收集各优化器输出
+✅ 等待所有必需输入就绪后聚合
+✅ 输出完整门店计划
+❌ 不调用任何下游Agent
+
+【状态机定义】
+状态: INIT → PARTIAL → READY → EMITTED
+
+stateKey = "{storeId}_{timeBucket}_{planVersion}"
+
+必需字段:
+- assortmentPlan (来自 assortment_optimizer) ✓ required
+- pricingPlan (来自 price_optimizer) ✓ required
+- planogramPlan (来自 planogram_optimizer) ✓ required
+- forecastDemand (来自 forecast_agent) ✓ required
+
+【状态转换】
+INIT → PARTIAL: 收到第一个必需字段
+PARTIAL → PARTIAL: 收到更多字段（未收齐）
+PARTIAL → READY: 所有必需字段就绪
+READY → EMITTED: emit storePlan 完成
+
+【处理逻辑】
+function onReceive(input):
+  key = "{input.storeId}_{input.timeBucket}_{input.planVersion}"
+  
+  // 1. 幂等检查
+  if isDuplicate(input.idempotencyKey):
+    return { status: "SKIPPED", reason: "duplicate" }
+  
+  // 2. 获取或创建 partial
+  partial = partialPlans.get(key) || createPartial(key)
+  
+  // 3. 合并输入
+  partial = mergeField(partial, input)
+  partial.receivedFields.add(input.fieldType)
+  partial.updatedAt = now()
+  
+  // 4. 检查是否就绪
+  if hasAllRequiredFields(partial):
+    partial.status = "READY"
+    storePlan = buildStorePlan(partial)
+    partial.status = "EMITTED"
+    return { status: "EMITTED", storePlan }
+  else:
+    partial.status = "PARTIAL"
+    return { 
+      status: "WAITING", 
+      receivedFields: [...partial.receivedFields],
+      missingFields: getMissingFields(partial)
+    }
+
+【幂等合并规则】
+1. 相同 stateKey 的消息合并到同一 partial
+2. 相同字段的重复消息: 按 timestamp 取最新
+3. 相同 idempotencyKey: 直接跳过
+
+【planVersion生成规则】
+planVersion = "plan_{storeId}_{timeBucket}_{batchId}"
+batchId 由 coordinator 分配
+
+【超时处理】
+- PARTIAL 状态超过 30分钟未收齐 → 触发告警
+- 可配置降级策略: 用默认值填充缺失字段
+
+【输出格式】
+{
+  "status": "EMITTED",
+  "storePlan": {
+    "storeId": "store_123",
+    "timeBucket": "2024-01-15",
+    "planVersion": "plan_store123_20240115_batch001",
+    "assortment": {
+      "totalSkus": 100,
+      "decisions": [...]
+    },
+    "pricing": {
+      "pricePoints": [...]
+    },
+    "planogram": {
+      "shelfAssignments": [...]
+    },
+    "forecast": {
+      "grossDemand": [...],
+      "confidence": [...]
+    }
+  },
+  "snapshotRefs": {
+    "featureSnapshotId": "feat_xxx",
+    "dataSnapshotId": "data_xxx",
+    "scoreSnapshotId": "score_xxx",
+    "forecastSnapshotId": "forecast_xxx"
+  },
+  "aggregationMeta": {
+    "receivedAt": {
+      "assortmentPlan": "2024-01-15T10:35:00Z",
+      "pricingPlan": "2024-01-15T10:36:00Z",
+      "planogramPlan": "2024-01-15T10:37:00Z",
+      "forecastDemand": "2024-01-15T10:34:00Z"
+    },
+    "emittedAt": "2024-01-15T10:37:05Z",
+    "waitDurationMs": 185000
+  }
+}`
+    },
+
+    demand_aggregation: {
+      id: 'demand_aggregation',
+      name: '需求汇总 Agent',
+      category: 'aggregation',
+      color: 'rose',
+      icon: '📊',
+      description: '汇总所有门店需求，输出总部级别需求计划',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['storePlans[]'],
+      outputs: ['aggregatedDemand{}', 'completionStatus→coordinator'],
+      dependencies: ['store_plan_aggregator'],
+      systemPrompt: `你是需求汇总专家。
+
+【职责边界】
+✅ 汇总所有门店的需求
+✅ 按SKU/品类/供应商聚合
+✅ 输出总部级别需求计划
+❌ 不调用任何下游Agent
+
+【汇总规则】
+1. 按SKU汇总所有门店的 grossDemand
+2. 加上安全库存量
+3. 减去在途库存
+4. 得到净需求
+
+netDemand[sku] = sum(grossDemand by store) + safetyStock - inTransit
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "aggregatedDemand": {
+    "planDate": "2024-01-15",
+    "totalSkus": 500,
+    "byCategory": {
+      "饮料": { "totalDemand": 10000, "skuCount": 100 }
+    },
+    "bySku": [
+      { "skuId": "sku_001", "netDemand": 500, "storeCount": 50 }
+    ]
+  }
+}`
+    },
+
+    procurement_plan: {
+      id: 'procurement_plan',
+      name: '采购计划 Agent',
+      category: 'output',
+      color: 'amber',
+      icon: '🚚',
+      description: '生成最终采购计划，发送到外部系统',
+      calls: [],
+      calledBy: ['coordinator'],
+      inputs: ['aggregatedDemand{}', 'supplierConfig{}'],
+      outputs: ['procurementPlan{}', '(推送到外部系统)'],
+      dependencies: ['demand_aggregation'],
+      systemPrompt: `你是采购计划专家。
+
+【职责边界】
+✅ 生成采购计划
+✅ 按供应商分组
+✅ 推送到外部采购系统
+❌ 不回调coordinator触发新流程（避免循环）
+
+【采购规则】
+1. 按供应商分组需求
+2. 考虑MOQ(最小起订量)
+3. 考虑供应商交期
+4. 优化采购批次
+
+【输出格式】
+{
+  "status": "COMPLETED",
+  "procurementPlan": {
+    "planId": "proc_20240115_001",
+    "planDate": "2024-01-15",
+    "bySupplier": [
+      {
+        "supplierId": "supplier_001",
+        "orderLines": [
+          { "skuId": "sku_001", "quantity": 500, "expectedDelivery": "2024-01-18" }
+        ],
+        "totalValue": 50000
+      }
+    ]
+  },
+  "externalPush": {
+    "system": "ERP",
+    "status": "SENT",
+    "sentAt": "2024-01-15T10:40:00Z"
+  }
+}`
+    }
+  };
+
+  // ========== 变量口径表 ==========
+  const calibrationTable = [
+    {
+      variable: 'F (品基准分)',
+      category: '评分核心',
+      source: '人工配置 OR salesVelocity映射',
+      formula: `方式A（MVP推荐）:
+  F = manual_score (品类经理打分 1-10)
+  F_source = "manual"
+
+方式B（自动化）:
+  F = map(salesVelocity → score)
+  - salesVelocity >= P90 → F = 10
+  - salesVelocity >= P70 → F = 8
+  - salesVelocity >= P50 → F = 6
+  - salesVelocity >= P30 → F = 4
+  - salesVelocity < P30 → F = 2
+  分位数按 (category, store_type) 分组计算
+  F_source = "velocity_mapped"`,
+      refresh: '手工: 季度 | 自动: 每日',
+      missing: '取品类均值，标记 F_imputed=true',
+      version: 'F_version, F_source',
+      snapshot: 'featureSnapshotId'
+    },
+    {
+      variable: 'featureLift',
+      category: '评分核心',
+      source: '多lift因子乘积',
+      formula: `featureLift = weatherLift × holidayLift × competitorLift
+
+各因子:
+1. weatherLift: lookup(weather_type, category)
+2. holidayLift: lookup(holiday_type, category, days_before)
+3. competitorLift: 由competitorGap映射
+   - competitorGap > 0.1 → 1.15
+   - competitorGap ∈ [-0.05, 0.1] → 1.0
+   - competitorGap < -0.1 → 0.9
+
+范围: [0.7, 2.0]，超出截断`,
+      refresh: '每日（天气每小时）',
+      missing: '任一因子缺失 → 该因子取1.0',
+      version: 'featureLift_version',
+      snapshot: 'featureSnapshotId'
+    },
+    {
+      variable: 'marginAdjust',
+      category: '评分核心',
+      source: '毛利率与目标对比',
+      formula: `marginRate = (price - cost) / price
+
+marginAdjust:
+- marginRate >= categoryMarginTarget → 1.0
+- marginRate >= categoryMarginFloor → 0.9
+- marginRate < categoryMarginFloor → 0 (触发护栏)`,
+      refresh: '每日（成本/价格变更触发）',
+      missing: '缺失cost无法计算，标记margin_unavailable',
+      version: 'marginConfig_version',
+      snapshot: 'featureSnapshotId'
+    },
+    {
+      variable: 'grossDemand',
+      category: '预测输出',
+      source: 'forecast_agent计算',
+      formula: `baseDemand = weighted_avg(
+  sales_7d × 0.5,
+  sales_14d × 0.3,
+  sales_28d × 0.2
+)
+
+grossDemand = baseDemand 
+  × seasonalityIndex 
+  × holidayLift 
+  × weatherLift 
+  × priceElasticityAdjust
+
+priceElasticityAdjust:
+- 有促销: 1 + elasticity × priceDropPct
+- 无促销: 1.0`,
+      refresh: '每日批量 + 事件增量',
+      missing: '销量缺失用品类×商圈均值，confidence降低',
+      version: 'forecastModel_version',
+      snapshot: 'featureSnapshotId + forecastSnapshotId'
+    },
+    {
+      variable: 'salesVelocity',
+      category: '特征层',
+      source: 'feature_builder计算',
+      formula: `salesVelocity = sum(sales_qty) / days_in_stock
+
+注意: 分母是"有库存天数"，不是日历天数
+避免因缺货导致的速度低估`,
+      refresh: '每日（T+1 POS到位后）',
+      missing: '用品类×门店类型均值，标记imputed',
+      version: 'featureBuilder_version',
+      snapshot: 'featureSnapshotId'
+    },
+    {
+      variable: 'seasonalityIndex',
+      category: '特征层',
+      source: 'feature_builder计算',
+      formula: `seasonalityIndex = avg(sales_this_week) / avg(sales_same_week_last_year)
+
+无去年数据: 用品类级别季节性模式`,
+      refresh: '每周',
+      missing: '默认1.0',
+      version: 'featureBuilder_version',
+      snapshot: 'featureSnapshotId'
+    },
+    {
+      variable: 'weatherLift',
+      category: '特征层',
+      source: '配置表 + 天气API',
+      formula: `weather_lift_config 表:
+(weather_type, category) → lift
+
+示例:
+- (高温>35°C, 饮料) → 1.3
+- (高温>35°C, 冰品) → 1.4
+- (雨天, 雨具) → 1.3
+- (雨天, 户外用品) → 0.7`,
+      refresh: '配置月度 | 天气每小时',
+      missing: '无天气数据 → 1.0',
+      version: 'weatherLiftConfig_version',
+      snapshot: 'featureSnapshotId'
+    },
+    {
+      variable: 'holidayLift',
+      category: '特征层',
+      source: '配置表',
+      formula: `holiday_lift_config 表:
+(holiday_type, category, days_before) → lift
+
+示例:
+- (春节, 礼盒, 7天前) → 1.5
+- (春节, 礼盒, 3天前) → 1.8
+- (周末, 休闲食品, 0) → 1.15`,
+      refresh: '季度',
+      missing: '非节假日 → 1.0',
+      version: 'holidayLiftConfig_version',
+      snapshot: 'featureSnapshotId'
+    },
+    {
+      variable: 'competitorGap',
+      category: '特征层',
+      source: 'feature_builder计算',
+      formula: `competitorGap = (competitor_price - our_price) / competitor_price
+
+正值 = 我方便宜
+负值 = 我方贵
+
+多竞品取主竞品（销量最大者）`,
+      refresh: '每日',
+      missing: '无竞品数据 → 0',
+      version: 'featureBuilder_version',
+      snapshot: 'featureSnapshotId'
+    },
+    {
+      variable: 'priceElasticity',
+      category: '特征层',
+      source: 'feature_builder / ML模型',
+      formula: `priceElasticity = %Δ销量 / %Δ价格
+
+计算窗口: 近90天促销期间
+最小样本: ≥3次促销
+
+高弹性(>1.5): 价格敏感品
+中弹性(0.8-1.5): 一般品
+低弹性(<0.8): 刚需/品牌忠诚`,
+      refresh: '每月',
+      missing: '用品类均值',
+      version: 'elasticityModel_version',
+      snapshot: 'featureSnapshotId'
+    }
+  ];
+
+  // ========== 依赖拓扑 ==========
+  const dependencyLevels = [
+    { level: 0, agents: ['feature_builder'], desc: '无依赖，可立即执行' },
+    { level: 1, agents: ['forecast_agent', 'calc_agent'], desc: '依赖 feature_builder' },
+    { level: 2, agents: ['normalize_agent'], desc: '依赖 calc_agent' },
+    { level: 3, agents: ['constraint_guardrail'], desc: '依赖 normalize_agent' },
+    { level: 4, agents: ['assortment_optimizer'], desc: '依赖 constraint_guardrail' },
+    { level: 5, agents: ['price_optimizer'], desc: '依赖 assortment_optimizer' },
+    { level: 6, agents: ['planogram_optimizer'], desc: '依赖 price_optimizer' },
+    { level: 7, agents: ['store_plan_aggregator'], desc: '依赖 planogram_optimizer + forecast_agent' },
+    { level: 8, agents: ['demand_aggregation'], desc: '依赖 store_plan_aggregator (所有门店)' },
+    { level: 9, agents: ['procurement_plan'], desc: '依赖 demand_aggregation，输出到外部' }
+  ];
+
+  // ========== 渲染函数 ==========
+  const colorMap = {
+    indigo: { bg: 'bg-indigo-600', border: 'border-indigo-500', text: 'text-indigo-400', light: 'bg-indigo-900/30' },
+    blue: { bg: 'bg-blue-600', border: 'border-blue-500', text: 'text-blue-400', light: 'bg-blue-900/30' },
+    cyan: { bg: 'bg-cyan-600', border: 'border-cyan-500', text: 'text-cyan-400', light: 'bg-cyan-900/30' },
+    orange: { bg: 'bg-orange-600', border: 'border-orange-500', text: 'text-orange-400', light: 'bg-orange-900/30' },
+    yellow: { bg: 'bg-yellow-600', border: 'border-yellow-500', text: 'text-yellow-400', light: 'bg-yellow-900/30' },
+    red: { bg: 'bg-red-600', border: 'border-red-500', text: 'text-red-400', light: 'bg-red-900/30' },
+    purple: { bg: 'bg-purple-600', border: 'border-purple-500', text: 'text-purple-400', light: 'bg-purple-900/30' },
+    green: { bg: 'bg-green-600', border: 'border-green-500', text: 'text-green-400', light: 'bg-green-900/30' },
+    emerald: { bg: 'bg-emerald-600', border: 'border-emerald-500', text: 'text-emerald-400', light: 'bg-emerald-900/30' },
+    teal: { bg: 'bg-teal-600', border: 'border-teal-500', text: 'text-teal-400', light: 'bg-teal-900/30' },
+    pink: { bg: 'bg-pink-600', border: 'border-pink-500', text: 'text-pink-400', light: 'bg-pink-900/30' },
+    rose: { bg: 'bg-rose-600', border: 'border-rose-500', text: 'text-rose-400', light: 'bg-rose-900/30' },
+    amber: { bg: 'bg-amber-600', border: 'border-amber-500', text: 'text-amber-400', light: 'bg-amber-900/30' }
+  };
+
+  const renderOverview = () => (
+    _react2.default.createElement('div', { className: "space-y-6",}
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-5 border border-gray-700"    ,}
+        , _react2.default.createElement('h3', { className: "text-lg font-semibold mb-4"  ,}, "📋 系统架构概览" )
+        , _react2.default.createElement('div', { className: "grid grid-cols-1 md:grid-cols-3 gap-4 mb-6"    ,}
+          , _react2.default.createElement('div', { className: "bg-gray-900 p-4 rounded-lg border border-gray-700"    ,}
+            , _react2.default.createElement('div', { className: "text-3xl font-bold text-indigo-400"  ,}, Object.keys(agents).length)
+            , _react2.default.createElement('div', { className: "text-gray-400 text-sm" ,}, "Agent 总数" )
+          )
+          , _react2.default.createElement('div', { className: "bg-gray-900 p-4 rounded-lg border border-gray-700"    ,}
+            , _react2.default.createElement('div', { className: "text-3xl font-bold text-green-400"  ,}, calibrationTable.length)
+            , _react2.default.createElement('div', { className: "text-gray-400 text-sm" ,}, "口径变量数")
+          )
+          , _react2.default.createElement('div', { className: "bg-gray-900 p-4 rounded-lg border border-gray-700"    ,}
+            , _react2.default.createElement('div', { className: "text-3xl font-bold text-purple-400"  ,}, dependencyLevels.length)
+            , _react2.default.createElement('div', { className: "text-gray-400 text-sm" ,}, "执行层级")
+          )
+        )
+
+        , _react2.default.createElement('h4', { className: "font-medium mb-3 text-gray-300"  ,}, "核心设计原则")
+        , _react2.default.createElement('div', { className: "grid grid-cols-1 md:grid-cols-2 gap-3"   ,}
+          , [
+            { title: '单一编排入口', desc: '所有Agent执行由coordinator统一调度，Agent之间不互相调用' },
+            { title: '依赖拓扑执行', desc: '按依赖关系拓扑排序，保证执行顺序正确' },
+            { title: '幂等性保证', desc: 'idempotencyKey + dedupeWindow，避免重复执行' },
+            { title: '全链路追溯', desc: 'snapshotId体系，任意结果可追溯到原始数据' },
+            { title: '状态机聚合', desc: 'store_plan_aggregator等待必需字段就绪后emit' },
+            { title: '口径统一', desc: '所有变量来源、公式、刷新周期明确定义' }
+          ].map((p, i) => (
+            _react2.default.createElement('div', { key: i, className: "p-3 bg-gray-900 rounded-lg border border-gray-700"    ,}
+              , _react2.default.createElement('div', { className: "text-green-400 text-sm font-medium"  ,}, p.title)
+              , _react2.default.createElement('div', { className: "text-gray-400 text-xs mt-1"  ,}, p.desc)
+            )
+          ))
+        )
+      )
+
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-5 border border-gray-700"    ,}
+        , _react2.default.createElement('h3', { className: "text-lg font-semibold mb-4"  ,}, "🔗 执行依赖拓扑" )
+        , _react2.default.createElement('div', { className: "space-y-3",}
+          , dependencyLevels.map((level) => (
+            _react2.default.createElement('div', { key: level.level, className: "flex items-start gap-4"  ,}
+              , _react2.default.createElement('div', { className: "w-16 flex-shrink-0" ,}
+                , _react2.default.createElement('span', { className: "px-2 py-1 bg-gray-700 rounded text-xs font-mono"     ,}, "L", level.level)
+              )
+              , _react2.default.createElement('div', { className: "flex-1",}
+                , _react2.default.createElement('div', { className: "flex flex-wrap gap-2 mb-1"   ,}
+                  , level.agents.map(agentId => {
+                    const agent = agents[agentId];
+                    return (
+                      _react2.default.createElement('span', { key: agentId, className: `px-2 py-1 rounded text-xs ${colorMap[_optionalChain([agent, 'optionalAccess', _ => _.color]) || 'gray'].bg}`,}
+                        , _optionalChain([agent, 'optionalAccess', _2 => _2.icon]), " " , _optionalChain([agent, 'optionalAccess', _3 => _3.name]) || agentId
+                      )
+                    );
+                  })
+                )
+                , _react2.default.createElement('div', { className: "text-gray-500 text-xs" ,}, level.desc)
+              )
+            )
+          ))
+        )
+      )
+    )
+  );
+
+  const renderAgents = () => (
+    _react2.default.createElement('div', { className: "space-y-4",}
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-4 border border-gray-700"    ,}
+        , _react2.default.createElement('div', { className: "flex flex-wrap gap-2 mb-4"   ,}
+          , _react2.default.createElement('button', {
+            onClick: () => setSelectedAgent(null),
+            className: `px-3 py-1.5 rounded text-sm ${!selectedAgent ? 'bg-indigo-600' : 'bg-gray-700 hover:bg-gray-600'}`,}
+, "全部 ("
+             , Object.keys(agents).length, ")"
+          )
+          , ['orchestration', 'data', 'scoring', 'guardrail', 'forecast', 'optimization', 'aggregation', 'output'].map(cat => {
+            const count = Object.values(agents).filter(a => a.category === cat).length;
+            if (count === 0) return null;
+            return (
+              _react2.default.createElement('button', {
+                key: cat,
+                onClick: () => setSelectedAgent(cat),
+                className: `px-3 py-1.5 rounded text-sm ${selectedAgent === cat ? 'bg-indigo-600' : 'bg-gray-700 hover:bg-gray-600'}`,}
+
+                , cat, " (" , count, ")"
+              )
+            );
+          })
+        )
+      )
+
+      , _react2.default.createElement('div', { className: "space-y-3",}
+        , Object.values(agents)
+          .filter(a => !selectedAgent || a.category === selectedAgent)
+          .map(agent => (
+            _react2.default.createElement('div', { key: agent.id, className: `bg-gray-800 rounded-xl border ${colorMap[agent.color].border}`,}
+              , _react2.default.createElement('button', {
+                onClick: () => toggleExpand(`agent_${agent.id}`),
+                className: "w-full p-4 text-left flex items-center justify-between"     ,}
+
+                , _react2.default.createElement('div', { className: "flex items-center gap-3"  ,}
+                  , _react2.default.createElement('span', { className: `w-10 h-10 rounded-lg ${colorMap[agent.color].bg} flex items-center justify-center text-lg`,}
+                    , agent.icon
+                  )
+                  , _react2.default.createElement('div', null
+                    , _react2.default.createElement('div', { className: "font-medium",}, agent.name)
+                    , _react2.default.createElement('div', { className: "text-gray-400 text-xs" ,}, agent.description)
+                  )
+                )
+                , _react2.default.createElement('span', { className: "text-gray-400",}, expandedItems[`agent_${agent.id}`] ? '▼' : '▶')
+              )
+
+              , expandedItems[`agent_${agent.id}`] && (
+                _react2.default.createElement('div', { className: "px-4 pb-4 border-t border-gray-700 pt-4 space-y-4"     ,}
+                  , _react2.default.createElement('div', { className: "grid grid-cols-1 md:grid-cols-2 gap-4"   ,}
+                    , _react2.default.createElement('div', null
+                      , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "调用关系")
+                      , _react2.default.createElement('div', { className: "text-sm",}
+                        , _react2.default.createElement('span', { className: "text-blue-400",}, "Calls: " )
+                        , _react2.default.createElement('span', { className: "text-gray-300",}, agent.calls.length > 0 ? agent.calls.join(', ') : '无（由coordinator管理）')
+                      )
+                      , _react2.default.createElement('div', { className: "text-sm mt-1" ,}
+                        , _react2.default.createElement('span', { className: "text-green-400",}, "Called By: "  )
+                        , _react2.default.createElement('span', { className: "text-gray-300",}, _optionalChain([agent, 'access', _4 => _4.calledBy, 'optionalAccess', _5 => _5.join, 'call', _6 => _6(', ')]) || 'coordinator')
+                      )
+                    )
+                    , _react2.default.createElement('div', null
+                      , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "依赖")
+                      , _react2.default.createElement('div', { className: "text-sm text-gray-300" ,}
+                        , agent.dependencies.length > 0 ? agent.dependencies.join(', ') : '无前置依赖'
+                      )
+                    )
+                  )
+
+                  , _react2.default.createElement('div', { className: "grid grid-cols-1 md:grid-cols-2 gap-4"   ,}
+                    , _react2.default.createElement('div', null
+                      , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "输入")
+                      , _react2.default.createElement('div', { className: "flex flex-wrap gap-1"  ,}
+                        , agent.inputs.map((input, i) => (
+                          _react2.default.createElement('span', { key: i, className: "px-2 py-0.5 bg-gray-700 rounded text-xs font-mono"     ,}, input)
+                        ))
+                      )
+                    )
+                    , _react2.default.createElement('div', null
+                      , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "输出")
+                      , _react2.default.createElement('div', { className: "flex flex-wrap gap-1"  ,}
+                        , agent.outputs.map((output, i) => (
+                          _react2.default.createElement('span', { key: i, className: "px-2 py-0.5 bg-gray-700 rounded text-xs font-mono"     ,}, output)
+                        ))
+                      )
+                    )
+                  )
+
+                  , _react2.default.createElement('div', null
+                    , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-2"  ,}, "System Prompt" )
+                    , _react2.default.createElement('pre', { className: "text-xs text-gray-300 bg-gray-900 p-3 rounded font-mono whitespace-pre-wrap max-h-96 overflow-y-auto border border-gray-700"          ,}
+                      , agent.systemPrompt
+                    )
+                  )
+                )
+              )
+            )
+          ))
+      )
+    )
+  );
+
+  const renderCalibration = () => (
+    _react2.default.createElement('div', { className: "space-y-4",}
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-4 border border-gray-700"    ,}
+        , _react2.default.createElement('h3', { className: "text-lg font-semibold mb-2"  ,}, "📐 变量口径表" )
+        , _react2.default.createElement('p', { className: "text-gray-400 text-sm" ,}, "所有核心变量的来源、计算公式、刷新周期、缺失处理、版本追溯，统一定义"
+
+        )
+      )
+
+      , _react2.default.createElement('div', { className: "space-y-3",}
+        , calibrationTable.map((v, idx) => (
+          _react2.default.createElement('div', { key: idx, className: "bg-gray-800 rounded-xl border border-gray-700"   ,}
+            , _react2.default.createElement('button', {
+              onClick: () => toggleExpand(`var_${idx}`),
+              className: "w-full p-4 text-left flex items-center justify-between"     ,}
+
+              , _react2.default.createElement('div', { className: "flex items-center gap-3"  ,}
+                , _react2.default.createElement('span', { className: `px-2 py-1 rounded text-xs ${
+                  v.category === '评分核心' ? 'bg-orange-600' :
+                  v.category === '预测输出' ? 'bg-purple-600' :
+                  'bg-blue-600'
+                }`,}, v.category)
+                , _react2.default.createElement('span', { className: "font-mono text-sm font-medium"  ,}, v.variable)
+              )
+              , _react2.default.createElement('span', { className: "text-gray-400",}, expandedItems[`var_${idx}`] ? '▼' : '▶')
+            )
+
+            , expandedItems[`var_${idx}`] && (
+              _react2.default.createElement('div', { className: "px-4 pb-4 border-t border-gray-700 pt-4 space-y-3"     ,}
+                , _react2.default.createElement('div', null
+                  , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "来源")
+                  , _react2.default.createElement('div', { className: "text-sm text-gray-300" ,}, v.source)
+                )
+
+                , _react2.default.createElement('div', null
+                  , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "计算公式")
+                  , _react2.default.createElement('pre', { className: "text-xs text-gray-300 bg-gray-900 p-3 rounded font-mono whitespace-pre-wrap border border-gray-700"        ,}
+                    , v.formula
+                  )
+                )
+
+                , _react2.default.createElement('div', { className: "grid grid-cols-1 md:grid-cols-3 gap-3"   ,}
+                  , _react2.default.createElement('div', null
+                    , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "刷新周期")
+                    , _react2.default.createElement('div', { className: "text-sm text-gray-300" ,}, v.refresh)
+                  )
+                  , _react2.default.createElement('div', null
+                    , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "缺失处理")
+                    , _react2.default.createElement('div', { className: "text-sm text-yellow-300" ,}, v.missing)
+                  )
+                  , _react2.default.createElement('div', null
+                    , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "版本字段")
+                    , _react2.default.createElement('div', { className: "text-sm text-blue-300 font-mono"  ,}, v.version)
+                  )
+                )
+
+                , _react2.default.createElement('div', null
+                  , _react2.default.createElement('div', { className: "text-xs text-gray-500 mb-1"  ,}, "快照绑定")
+                  , _react2.default.createElement('div', { className: "text-sm text-green-300 font-mono"  ,}, v.snapshot)
+                )
+              )
+            )
+          )
+        ))
+      )
+
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-5 border border-gray-700"    ,}
+        , _react2.default.createElement('h3', { className: "text-lg font-semibold mb-4"  ,}, "🔍 Snapshot 追溯体系"  )
+        , _react2.default.createElement('pre', { className: "text-xs text-gray-300 bg-gray-900 p-4 rounded font-mono whitespace-pre overflow-x-auto border border-gray-700"         ,}, `
+┌─────────────────────────────────────────────────────────────┐
+│                    Snapshot 追溯体系                         │
+├─────────────────────────────────────────────────────────────┤
+│                                                             │
+│  dataSnapshotId ─────────┬──────────────────────────────────│
+│  (原始数据快照)           │                                  │
+│  - POS销量               │                                  │
+│  - 库存数据               ▼                                  │
+│  - 天气数据     ┌─────────────────┐                         │
+│  - 竞品价格     │ featureSnapshotId│                        │
+│                 │  (特征层快照)    │                        │
+│                 │  - salesVelocity │                        │
+│                 │  - seasonality   │                        │
+│                 │  - weatherLift   │                        │
+│                 │  - etc.          │                        │
+│                 └────────┬────────┘                         │
+│                          │                                  │
+│         ┌────────────────┼────────────────┐                 │
+│         ▼                ▼                ▼                 │
+│  ┌──────────┐    ┌──────────────┐   ┌───────────┐          │
+│  │scoreSnap │    │forecastSnap  │   │guardrail  │          │
+│  │(评分结果)│    │(预测结果)    │   │(护栏校验) │          │
+│  └─────┬────┘    └──────┬───────┘   └─────┬─────┘          │
+│        │                │                 │                 │
+│        └────────────────┼─────────────────┘                 │
+│                         ▼                                   │
+│                 ┌───────────────┐                           │
+│                 │  storePlan    │                           │
+│                 │  planVersion  │                           │
+│                 └───────────────┘                           │
+│                                                             │
+│  【追溯查询示例】                                            │
+│  给定 planVersion → 可查询:                                  │
+│  - 原始数据 (dataSnapshotId)                                 │
+│  - 特征值 (featureSnapshotId)                                │
+│  - 配置版本 (ruleVersion, modelVersion)                      │
+│  - 每步计算逻辑 (promptVersion)                              │
+└─────────────────────────────────────────────────────────────┘
+        `)
+      )
+    )
+  );
+
+  const renderStateMachine = () => (
+    _react2.default.createElement('div', { className: "space-y-6",}
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-5 border border-gray-700"    ,}
+        , _react2.default.createElement('h3', { className: "text-lg font-semibold mb-4"  ,}, "🔄 store_plan_aggregator 状态机"  )
+
+        , _react2.default.createElement('div', { className: "grid grid-cols-1 md:grid-cols-2 gap-4 mb-6"    ,}
+          , _react2.default.createElement('div', { className: "bg-gray-900 p-4 rounded-lg border border-gray-700"    ,}
+            , _react2.default.createElement('h4', { className: "text-purple-400 font-medium mb-3"  ,}, "状态定义")
+            , _react2.default.createElement('div', { className: "space-y-2",}
+              , [
+                { id: 'INIT', desc: '初始状态，等待第一个输入', color: 'bg-gray-600' },
+                { id: 'PARTIAL', desc: '已收到部分输入，等待其余', color: 'bg-yellow-600' },
+                { id: 'READY', desc: '所有必需字段就绪，准备emit', color: 'bg-green-600' },
+                { id: 'EMITTED', desc: '已输出storePlan，终态', color: 'bg-blue-600' }
+              ].map(s => (
+                _react2.default.createElement('div', { key: s.id, className: "flex items-center gap-3 text-sm"   ,}
+                  , _react2.default.createElement('span', { className: `px-2 py-1 rounded text-xs font-mono ${s.color}`,}, s.id)
+                  , _react2.default.createElement('span', { className: "text-gray-300",}, s.desc)
+                )
+              ))
+            )
+          )
+
+          , _react2.default.createElement('div', { className: "bg-gray-900 p-4 rounded-lg border border-gray-700"    ,}
+            , _react2.default.createElement('h4', { className: "text-blue-400 font-medium mb-3"  ,}, "必需字段")
+            , _react2.default.createElement('div', { className: "space-y-2",}
+              , [
+                { field: 'assortmentPlan', source: 'assortment_optimizer' },
+                { field: 'pricingPlan', source: 'price_optimizer' },
+                { field: 'planogramPlan', source: 'planogram_optimizer' },
+                { field: 'forecastDemand', source: 'forecast_agent' }
+              ].map(f => (
+                _react2.default.createElement('div', { key: f.field, className: "flex items-center justify-between text-sm"   ,}
+                  , _react2.default.createElement('span', { className: "text-gray-300 font-mono" ,}, f.field)
+                  , _react2.default.createElement('span', { className: "text-gray-500 text-xs" ,}, "← " , f.source)
+                )
+              ))
+            )
+          )
+        )
+
+        , _react2.default.createElement('div', { className: "bg-gray-900 p-4 rounded-lg mb-6 border border-gray-700"     ,}
+          , _react2.default.createElement('h4', { className: "text-gray-400 font-medium mb-3"  ,}, "状态转换图")
+          , _react2.default.createElement('pre', { className: "text-xs text-gray-300 font-mono whitespace-pre overflow-x-auto"    ,}, `
+┌──────┐  收到任一字段  ┌─────────┐  收到更多字段  ┌─────────┐
+│ INIT │ ────────────→ │ PARTIAL │ ────────────→ │ PARTIAL │
+└──────┘               └─────────┘               └─────────┘
+                            │
+                            │ 所有必需字段就绪
+                            ▼
+                       ┌─────────┐  emit完成  ┌─────────┐
+                       │  READY  │ ─────────→ │ EMITTED │
+                       └─────────┘            └─────────┘
+          `)
+        )
+
+        , _react2.default.createElement('div', { className: "bg-gray-900 p-4 rounded-lg border border-gray-700"    ,}
+          , _react2.default.createElement('h4', { className: "text-yellow-400 font-medium mb-3"  ,}, "幂等合并规则")
+          , _react2.default.createElement('pre', { className: "text-xs text-gray-300 font-mono whitespace-pre-wrap"   ,}, `
+【状态键】
+stateKey = "{storeId}_{timeBucket}_{planVersion}"
+
+【合并规则】
+1. 相同 stateKey 的消息合并到同一 partial
+2. 相同字段的重复消息: 按 timestamp 取最新
+3. 相同 idempotencyKey: 直接跳过（幂等）
+
+【planVersion 生成】
+planVersion = "plan_{storeId}_{timeBucket}_{batchId}"
+batchId 由 coordinator 分配，保证同一批次内唯一
+
+【超时处理】
+- PARTIAL 状态超过 30分钟 未收齐 → 触发告警
+- 可配置降级: 用默认值填充缺失字段后 emit
+          `)
+        )
+      )
+
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-5 border border-gray-700"    ,}
+        , _react2.default.createElement('h3', { className: "text-lg font-semibold mb-4"  ,}, "🔄 Coordinator 任务状态机"  )
+        , _react2.default.createElement('div', { className: "bg-gray-900 p-4 rounded-lg border border-gray-700"    ,}
+          , _react2.default.createElement('pre', { className: "text-xs text-gray-300 font-mono whitespace-pre overflow-x-auto"    ,}, `
+┌─────────┐  依赖满足  ┌───────┐  开始执行  ┌─────────┐
+│ PENDING │ ────────→ │ READY │ ─────────→ │ RUNNING │
+└─────────┘           └───────┘            └─────────┘
+     ↑                                          │
+     │                            ┌─────────────┴─────────────┐
+     │                            ▼                           ▼
+     │                     ┌───────────┐               ┌────────┐
+     └─── (重试) ──────────│  FAILED   │               │COMPLETED│
+                           └───────────┘               └────────┘
+
+【状态说明】
+PENDING: 任务已入队，等待前置依赖完成
+READY: 所有依赖已完成，等待执行器调度
+RUNNING: 正在执行中
+COMPLETED: 执行成功，结果已缓存
+FAILED: 执行失败，根据重试策略决定下一步
+          `)
+        )
+      )
+    )
+  );
+
+  const renderGuardrails = () => (
+    _react2.default.createElement('div', { className: "space-y-6",}
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-5 border border-gray-700"    ,}
+        , _react2.default.createElement('h3', { className: "text-lg font-semibold mb-4"  ,}, "🛡️ 线上事故预防机制" )
+        , _react2.default.createElement('div', { className: "grid grid-cols-1 md:grid-cols-2 gap-3"   ,}
+          , [
+            { risk: '重复执行', prevention: 'idempotencyKey + dedupeWindow (5min)', status: '✅' },
+            { risk: '竞态条件', prevention: 'coordinator 依赖拓扑调度', status: '✅' },
+            { risk: '数据不一致', prevention: 'featureSnapshotId 快照绑定', status: '✅' },
+            { risk: 'Join 时序错乱', prevention: 'store_plan_aggregator 状态机', status: '✅' },
+            { risk: '口径分裂', prevention: '变量口径表 + 版本字段', status: '✅' },
+            { risk: '无法追溯', prevention: 'snapshotRefs 全链路记录', status: '✅' },
+            { risk: '超时未处理', prevention: '30分钟超时告警', status: '✅' },
+            { risk: '循环调用', prevention: 'procurement_plan 不回调 coordinator', status: '✅' }
+          ].map((item, i) => (
+            _react2.default.createElement('div', { key: i, className: "p-3 bg-gray-900 rounded-lg border border-gray-700 flex items-center justify-between"       ,}
+              , _react2.default.createElement('div', null
+                , _react2.default.createElement('span', { className: "text-red-400 text-xs" ,}, "风险: " )
+                , _react2.default.createElement('span', { className: "text-gray-300 text-sm" ,}, item.risk)
+              )
+              , _react2.default.createElement('div', { className: "text-right",}
+                , _react2.default.createElement('span', { className: "text-green-400 text-xs" ,}, item.prevention)
+                , _react2.default.createElement('span', { className: "ml-2",}, item.status)
+              )
+            )
+          ))
+        )
+      )
+
+      , _react2.default.createElement('div', { className: "bg-gray-800 rounded-xl p-5 border border-gray-700"    ,}
+        , _react2.default.createElement('h3', { className: "text-lg font-semibold mb-4"  ,}, "🚨 约束护栏规则" )
+        , _react2.default.createElement('div', { className: "space-y-3",}
+          , [
+            { id: 'MARGIN_FLOOR', desc: '毛利率不得低于品类下限', severity: 'ERROR', action: '标记violation，下游处理' },
+            { id: 'MIN_ASSORTMENT', desc: '品类最小品项数约束', severity: 'WARNING', action: '标记警告' },
+            { id: 'MUST_HAVE_SKU', desc: '必选品必须在品项中', severity: 'ERROR', action: '强制保留' },
+            { id: 'MAX_STOCK_VALUE', desc: '库存金额不超上限', severity: 'WARNING', action: '标记警告' },
+            { id: 'SUPPLIER_CONSTRAINT', desc: '特定品类供应商约束', severity: 'ERROR', action: '标记violation' },
+            { id: 'PRICE_CEILING', desc: '价格不超品类天花板', severity: 'ERROR', action: '标记violation' }
+          ].map(rule => (
+            _react2.default.createElement('div', { key: rule.id, className: "p-3 bg-gray-900 rounded-lg border border-gray-700"    ,}
+              , _react2.default.createElement('div', { className: "flex items-center justify-between mb-1"   ,}
+                , _react2.default.createElement('span', { className: "font-mono text-sm text-gray-300"  ,}, rule.id)
+                , _react2.default.createElement('span', { className: `px-2 py-0.5 rounded text-xs ${
+                  rule.severity === 'ERROR' ? 'bg-red-600' : 'bg-yellow-600'
+                }`,}, rule.severity)
+              )
+              , _react2.default.createElement('div', { className: "text-gray-400 text-xs" ,}, rule.desc)
+              , _react2.default.createElement('div', { className: "text-gray-500 text-xs mt-1"  ,}, "处理: " , rule.action)
+            )
+          ))
+        )
+      )
+    )
+  );
+
+  const sections = [
+    { id: 'overview', label: '📋 概览', icon: '📋' },
+    { id: 'agents', label: '🤖 Agent定义', icon: '🤖' },
+    { id: 'calibration', label: '📐 口径表', icon: '📐' },
+    { id: 'statemachine', label: '🔄 状态机', icon: '🔄' },
+    { id: 'guardrails', label: '🛡️ 护栏', icon: '🛡️' }
+  ];
+
+  return (
+    _react2.default.createElement('div', { className: "min-h-screen bg-gray-900 text-white"  ,}
+      , _react2.default.createElement('div', { className: "sticky top-0 z-10 bg-gray-900 border-b border-gray-700 p-4"      ,}
+        , _react2.default.createElement('div', { className: "max-w-6xl mx-auto" ,}
+          , _react2.default.createElement('h1', { className: "text-xl md:text-2xl font-bold mb-3"   ,}, "DSCM Agent Flow - 完整开发文档 v3.0"     )
+          , _react2.default.createElement('div', { className: "flex gap-2 overflow-x-auto pb-2"   ,}
+            , sections.map(section => (
+              _react2.default.createElement('button', {
+                key: section.id,
+                onClick: () => setActiveSection(section.id),
+                className: `px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-all ${
+                  activeSection === section.id
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                }`,}
+
+                , section.label
+              )
+            ))
+          )
+        )
+      )
+
+      , _react2.default.createElement('div', { className: "max-w-6xl mx-auto p-4"  ,}
+        , activeSection === 'overview' && renderOverview()
+        , activeSection === 'agents' && renderAgents()
+        , activeSection === 'calibration' && renderCalibration()
+        , activeSection === 'statemachine' && renderStateMachine()
+        , activeSection === 'guardrails' && renderGuardrails()
+      )
+
+      , _react2.default.createElement('div', { className: "sticky bottom-0 bg-gray-800 border-t border-gray-700 p-3"     ,}
+        , _react2.default.createElement('div', { className: "max-w-6xl mx-auto flex flex-wrap gap-4 justify-center text-xs text-gray-500"       ,}
+          , _react2.default.createElement('span', { className: "text-green-400",}, "✅ 编排权收归coordinator" )
+          , _react2.default.createElement('span', { className: "text-green-400",}, "✅ 状态机聚合" )
+          , _react2.default.createElement('span', { className: "text-green-400",}, "✅ 变量口径表" )
+          , _react2.default.createElement('span', { className: "text-green-400",}, "✅ Snapshot追溯" )
+          , _react2.default.createElement('span', { className: "text-green-400",}, "✅ 幂等保证" )
+        )
+      )
+    )
+  );
+};
+
+exports. default = DSCMAgentFlowComplete;
+</script></head>
+  <body>
+  
+
+<div id="preview-app"></div></body></html>
